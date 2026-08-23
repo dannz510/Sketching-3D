@@ -3,6 +3,7 @@ import {
   DEFAULT_LAYERS,
   SAVE_VERSION,
   type Project,
+  type GridStyle,
   type ThemeId,
 } from "./types";
 
@@ -18,6 +19,10 @@ export type Settings = {
   fab: { x: number; y: number } | null;
   uiHidden: boolean;
   side: "left" | "right";
+  gridStyle: GridStyle;
+  controlOffset: { x: number; y: number };
+  inspectorOffset: { x: number; y: number };
+  quickOffset: { x: number; y: number };
 };
 
 export const defaultSettings: Settings = {
@@ -27,6 +32,10 @@ export const defaultSettings: Settings = {
   fab: null,
   uiHidden: false,
   side: "left",
+  gridStyle: "dot",
+  controlOffset: { x: 0, y: 0 },
+  inspectorOffset: { x: 0, y: 0 },
+  quickOffset: { x: 0, y: 0 },
 };
 
 function openDb(): Promise<IDBDatabase> {
@@ -53,6 +62,7 @@ export function emptyProject(name = "Untitled"): Project {
     currentPage: 0,
     layers: DEFAULT_LAYERS.map((l) => ({ ...l })),
     surface: {
+      guideId: uid("guide"),
       kind: "plane",
       plane: "xz",
       pos: { x: 0, y: 0, z: 0 },
@@ -148,7 +158,14 @@ export function loadSettings(): Settings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...defaultSettings };
-    return { ...defaultSettings, ...JSON.parse(raw) };
+    const parsed = JSON.parse(raw) as Partial<Settings>;
+    return {
+      ...defaultSettings,
+      ...parsed,
+      controlOffset: { ...defaultSettings.controlOffset, ...parsed.controlOffset },
+      inspectorOffset: { ...defaultSettings.inspectorOffset, ...parsed.inspectorOffset },
+      quickOffset: { ...defaultSettings.quickOffset, ...parsed.quickOffset },
+    };
   } catch {
     return { ...defaultSettings };
   }

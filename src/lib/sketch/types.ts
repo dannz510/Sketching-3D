@@ -29,6 +29,47 @@ export type BrushId =
   | "technical";
 
 export type ThemeId = "paper" | "dark" | "light" | "eink";
+export type GridStyle = "clean" | "dot" | "line" | "graph" | "notebook";
+export type SurfaceMode = "move" | "rotate" | "scale";
+export type DepthMode = "guide" | "screen";
+export type AppState =
+  | "NAVIGATE"
+  | "GUIDE_EDIT"
+  | "STROKE_DRAW"
+  | "STROKE_DRAW";
+
+export type PaperId =
+  | "cream"
+  | "ivory"
+  | "architect"
+  | "blueprint"
+  | "night"
+  | "notebook";
+
+export type GuideRecord = {
+  id: string;
+  parentId: string | null;
+  kind: SurfKind;
+  plane: PlaneId;
+  pos: Vec3;
+  euler: Vec3;
+  scale: number;
+  visible: boolean;
+  locked: boolean;
+  color: string;
+  label: string;
+};
+
+export const GUIDE_TINTS = ["#7dccb3", "#e07a5f", "#81b0c7", "#d4a017", "#9b7ed9"];
+
+export const PAPERS: { id: PaperId; label: string; bg: string; theme: ThemeId }[] = [
+  { id: "cream", label: "Cream", bg: "#EDE8DC", theme: "paper" },
+  { id: "ivory", label: "Ivory", bg: "#F3E6C8", theme: "paper" },
+  { id: "architect", label: "Architect", bg: "#D7E2EA", theme: "light" },
+  { id: "blueprint", label: "Blueprint", bg: "#1B3A5A", theme: "dark" },
+  { id: "night", label: "Night", bg: "#161412", theme: "dark" },
+  { id: "notebook", label: "Notebook", bg: "#F7F3EA", theme: "paper" },
+];
 
 export type Vec3 = { x: number; y: number; z: number };
 
@@ -44,6 +85,7 @@ export type Stroke = {
   flat: boolean;
   /** 16-element world matrix */
   matrix: number[];
+  guideId?: string;
 };
 
 export type Layer = {
@@ -72,11 +114,13 @@ export type SavedView = {
 };
 
 export type SurfaceState = {
+  guideId?: string;
   kind: SurfKind;
   plane: PlaneId;
   pos: Vec3;
   euler: Vec3;
   scale: number;
+  locked?: boolean;
 };
 
 export type CameraState = {
@@ -106,6 +150,8 @@ export type Project = {
   views: SavedView[];
   bg: string;
   theme: ThemeId;
+  paper?: PaperId;
+  guides?: GuideRecord[];
   reference?: { src: string; opacity: number } | null;
 };
 
@@ -144,3 +190,4 @@ export const PALETTE = [
   "#1B1B1F",
   "#5C7A6A",
 ];
+

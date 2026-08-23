@@ -16054,6 +16054,92 @@ var BoxGeometry = class BoxGeometry extends BufferGeometry {
 	}
 };
 /**
+* A simple shape of Euclidean geometry. It is constructed from a
+* number of triangular segments that are oriented around a central point and
+* extend as far out as a given radius. It is built counter-clockwise from a
+* start angle and a given central angle. It can also be used to create
+* regular polygons, where the number of segments determines the number of
+* sides.
+*
+* ```js
+* const geometry = new THREE.CircleGeometry( 5, 32 );
+* const material = new THREE.MeshBasicMaterial( { color: 0xffff00 } );
+* const circle = new THREE.Mesh( geometry, material );
+* scene.add( circle )
+* ```
+*
+* @augments BufferGeometry
+* @demo scenes/geometry-browser.html#CircleGeometry
+*/
+var CircleGeometry = class CircleGeometry extends BufferGeometry {
+	/**
+	* Constructs a new circle geometry.
+	*
+	* @param {number} [radius=1] - Radius of the circle.
+	* @param {number} [segments=32] - Number of segments (triangles), minimum = `3`.
+	* @param {number} [thetaStart=0] - Start angle for first segment in radians.
+	* @param {number} [thetaLength=Math.PI*2] - The central angle, often called theta,
+	* of the circular sector in radians. The default value results in a complete circle.
+	*/
+	constructor(radius = 1, segments = 32, thetaStart = 0, thetaLength = Math.PI * 2) {
+		super();
+		this.type = "CircleGeometry";
+		/**
+		* Holds the constructor parameters that have been
+		* used to generate the geometry. Any modification
+		* after instantiation does not change the geometry.
+		*
+		* @type {Object}
+		*/
+		this.parameters = {
+			radius,
+			segments,
+			thetaStart,
+			thetaLength
+		};
+		segments = Math.max(3, segments);
+		const indices = [];
+		const vertices = [];
+		const normals = [];
+		const uvs = [];
+		const vertex = new Vector3();
+		const uv = new Vector2();
+		vertices.push(0, 0, 0);
+		normals.push(0, 0, 1);
+		uvs.push(.5, .5);
+		for (let s = 0, i = 3; s <= segments; s++, i += 3) {
+			const segment = thetaStart + s / segments * thetaLength;
+			vertex.x = radius * Math.cos(segment);
+			vertex.y = radius * Math.sin(segment);
+			vertices.push(vertex.x, vertex.y, vertex.z);
+			normals.push(0, 0, 1);
+			uv.x = (vertices[i] / radius + 1) / 2;
+			uv.y = (vertices[i + 1] / radius + 1) / 2;
+			uvs.push(uv.x, uv.y);
+		}
+		for (let i = 1; i <= segments; i++) indices.push(i, i + 1, 0);
+		this.setIndex(indices);
+		this.setAttribute("position", new Float32BufferAttribute(vertices, 3));
+		this.setAttribute("normal", new Float32BufferAttribute(normals, 3));
+		this.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
+	}
+	copy(source) {
+		super.copy(source);
+		this.parameters = Object.assign({}, source.parameters);
+		return this;
+	}
+	/**
+	* Factory method for creating an instance of this class from the given
+	* JSON object.
+	*
+	* @param {Object} data - A JSON object representing the serialized geometry.
+	* @return {CircleGeometry} A new instance.
+	*/
+	static fromJSON(data) {
+		return new CircleGeometry(data.radius, data.segments, data.thetaStart, data.thetaLength);
+	}
+};
+/**
 * A geometry class for representing a cylinder.
 *
 * ```js
@@ -17901,6 +17987,104 @@ var PlaneGeometry = class PlaneGeometry extends BufferGeometry {
 	*/
 	static fromJSON(data) {
 		return new PlaneGeometry(data.width, data.height, data.widthSegments, data.heightSegments);
+	}
+};
+/**
+* A class for generating a two-dimensional ring geometry.
+*
+* ```js
+* const geometry = new THREE.RingGeometry( 1, 5, 32 );
+* const material = new THREE.MeshBasicMaterial( { color: 0xffff00, side: THREE.DoubleSide } );
+* const mesh = new THREE.Mesh( geometry, material );
+* scene.add( mesh );
+* ```
+*
+* @augments BufferGeometry
+* @demo scenes/geometry-browser.html#RingGeometry
+*/
+var RingGeometry = class RingGeometry extends BufferGeometry {
+	/**
+	* Constructs a new ring geometry.
+	*
+	* @param {number} [innerRadius=0.5] - The inner radius of the ring.
+	* @param {number} [outerRadius=1] - The outer radius of the ring.
+	* @param {number} [thetaSegments=32] - Number of segments. A higher number means the ring will be more round. Minimum is `3`.
+	* @param {number} [phiSegments=1] - Number of segments per ring segment. Minimum is `1`.
+	* @param {number} [thetaStart=0] - Starting angle in radians.
+	* @param {number} [thetaLength=Math.PI*2] - Central angle in radians.
+	*/
+	constructor(innerRadius = .5, outerRadius = 1, thetaSegments = 32, phiSegments = 1, thetaStart = 0, thetaLength = Math.PI * 2) {
+		super();
+		this.type = "RingGeometry";
+		/**
+		* Holds the constructor parameters that have been
+		* used to generate the geometry. Any modification
+		* after instantiation does not change the geometry.
+		*
+		* @type {Object}
+		*/
+		this.parameters = {
+			innerRadius,
+			outerRadius,
+			thetaSegments,
+			phiSegments,
+			thetaStart,
+			thetaLength
+		};
+		thetaSegments = Math.max(3, thetaSegments);
+		phiSegments = Math.max(1, phiSegments);
+		const indices = [];
+		const vertices = [];
+		const normals = [];
+		const uvs = [];
+		let radius = innerRadius;
+		const radiusStep = (outerRadius - innerRadius) / phiSegments;
+		const vertex = new Vector3();
+		const uv = new Vector2();
+		for (let j = 0; j <= phiSegments; j++) {
+			for (let i = 0; i <= thetaSegments; i++) {
+				const segment = thetaStart + i / thetaSegments * thetaLength;
+				vertex.x = radius * Math.cos(segment);
+				vertex.y = radius * Math.sin(segment);
+				vertices.push(vertex.x, vertex.y, vertex.z);
+				normals.push(0, 0, 1);
+				uv.x = (vertex.x / outerRadius + 1) / 2;
+				uv.y = (vertex.y / outerRadius + 1) / 2;
+				uvs.push(uv.x, uv.y);
+			}
+			radius += radiusStep;
+		}
+		for (let j = 0; j < phiSegments; j++) {
+			const thetaSegmentLevel = j * (thetaSegments + 1);
+			for (let i = 0; i < thetaSegments; i++) {
+				const segment = i + thetaSegmentLevel;
+				const a = segment;
+				const b = segment + thetaSegments + 1;
+				const c = segment + thetaSegments + 2;
+				const d = segment + 1;
+				indices.push(a, b, d);
+				indices.push(b, c, d);
+			}
+		}
+		this.setIndex(indices);
+		this.setAttribute("position", new Float32BufferAttribute(vertices, 3));
+		this.setAttribute("normal", new Float32BufferAttribute(normals, 3));
+		this.setAttribute("uv", new Float32BufferAttribute(uvs, 2));
+	}
+	copy(source) {
+		super.copy(source);
+		this.parameters = Object.assign({}, source.parameters);
+		return this;
+	}
+	/**
+	* Factory method for creating an instance of this class from the given
+	* JSON object.
+	*
+	* @param {Object} data - A JSON object representing the serialized geometry.
+	* @return {RingGeometry} A new instance.
+	*/
+	static fromJSON(data) {
+		return new RingGeometry(data.innerRadius, data.outerRadius, data.thetaSegments, data.phiSegments, data.thetaStart, data.thetaLength);
 	}
 };
 /**
@@ -22620,68 +22804,6 @@ function intersect(object, raycaster, intersects, recursive) {
 	}
 });
 /**
-* The helper is an object to define grids. Grids are two-dimensional
-* arrays of lines.
-*
-* ```js
-* const size = 10;
-* const divisions = 10;
-*
-* const gridHelper = new THREE.GridHelper( size, divisions );
-* scene.add( gridHelper );
-* ```
-*
-* @augments LineSegments
-*/
-var GridHelper = class extends LineSegments {
-	/**
-	* Constructs a new grid helper.
-	*
-	* @param {number} [size=10] - The size of the grid.
-	* @param {number} [divisions=10] - The number of divisions across the grid.
-	* @param {number|Color|string} [color1=0x444444] - The color of the center line.
-	* @param {number|Color|string} [color2=0x888888] - The color of the lines of the grid.
-	*/
-	constructor(size = 10, divisions = 10, color1 = 4473924, color2 = 8947848) {
-		color1 = new Color(color1);
-		color2 = new Color(color2);
-		const center = divisions / 2;
-		const step = size / divisions;
-		const halfSize = size / 2;
-		const vertices = [], colors = [];
-		for (let i = 0, j = 0, k = -halfSize; i <= divisions; i++, k += step) {
-			vertices.push(-halfSize, 0, k, halfSize, 0, k);
-			vertices.push(k, 0, -halfSize, k, 0, halfSize);
-			const color = i === center ? color1 : color2;
-			color.toArray(colors, j);
-			j += 3;
-			color.toArray(colors, j);
-			j += 3;
-			color.toArray(colors, j);
-			j += 3;
-			color.toArray(colors, j);
-			j += 3;
-		}
-		const geometry = new BufferGeometry();
-		geometry.setAttribute("position", new Float32BufferAttribute(vertices, 3));
-		geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
-		const material = new LineBasicMaterial({
-			vertexColors: true,
-			toneMapped: false
-		});
-		super(geometry, material);
-		this.type = "GridHelper";
-	}
-	/**
-	* Frees the GPU-related resources allocated by this instance. Call this
-	* method whenever this instance is no longer used in your app.
-	*/
-	dispose() {
-		this.geometry.dispose();
-		this.material.dispose();
-	}
-};
-/**
 * A helper object to visualize an instance of {@link Box3}.
 *
 * ```js
@@ -22777,106 +22899,6 @@ var Box3Helper = class extends LineSegments {
 		box.getSize(this.scale);
 		this.scale.multiplyScalar(.5);
 		super.updateMatrixWorld(force);
-	}
-	/**
-	* Frees the GPU-related resources allocated by this instance. Call this
-	* method whenever this instance is no longer used in your app.
-	*/
-	dispose() {
-		this.geometry.dispose();
-		this.material.dispose();
-	}
-};
-/**
-* An axis object to visualize the 3 axes in a simple way.
-* The X axis is red. The Y axis is green. The Z axis is blue.
-*
-* ```js
-* const axesHelper = new THREE.AxesHelper( 5 );
-* scene.add( axesHelper );
-* ```
-*
-* @augments LineSegments
-*/
-var AxesHelper = class extends LineSegments {
-	/**
-	* Constructs a new axes helper.
-	*
-	* @param {number} [size=1] - Size of the lines representing the axes.
-	*/
-	constructor(size = 1) {
-		const vertices = [
-			0,
-			0,
-			0,
-			size,
-			0,
-			0,
-			0,
-			0,
-			0,
-			0,
-			size,
-			0,
-			0,
-			0,
-			0,
-			0,
-			0,
-			size
-		];
-		const colors = [
-			1,
-			0,
-			0,
-			1,
-			.6,
-			0,
-			0,
-			1,
-			0,
-			.6,
-			1,
-			0,
-			0,
-			0,
-			1,
-			0,
-			.6,
-			1
-		];
-		const geometry = new BufferGeometry();
-		geometry.setAttribute("position", new Float32BufferAttribute(vertices, 3));
-		geometry.setAttribute("color", new Float32BufferAttribute(colors, 3));
-		const material = new LineBasicMaterial({
-			vertexColors: true,
-			toneMapped: false
-		});
-		super(geometry, material);
-		this.type = "AxesHelper";
-	}
-	/**
-	* Defines the colors of the axes helper.
-	*
-	* @param {number|Color|string} xAxisColor - The color for the x axis.
-	* @param {number|Color|string} yAxisColor - The color for the y axis.
-	* @param {number|Color|string} zAxisColor - The color for the z axis.
-	* @return {AxesHelper} A reference to this axes helper.
-	*/
-	setColors(xAxisColor, yAxisColor, zAxisColor) {
-		const color = new Color();
-		const array = this.geometry.attributes.color.array;
-		color.set(xAxisColor);
-		color.toArray(array, 0);
-		color.toArray(array, 3);
-		color.set(yAxisColor);
-		color.toArray(array, 6);
-		color.toArray(array, 9);
-		color.set(zAxisColor);
-		color.toArray(array, 12);
-		color.toArray(array, 15);
-		this.geometry.attributes.color.needsUpdate = true;
-		return this;
 	}
 	/**
 	* Frees the GPU-related resources allocated by this instance. Call this
@@ -36055,4 +36077,4 @@ var OBJExporter = class {
 	}
 };
 //#endregion
-export { PlaneGeometry as A, Vector3 as B, Matrix4 as C, OrthographicCamera as D, MeshStandardMaterial as E, Scene as F, SphereGeometry as I, TorusGeometry as L, Raycaster as M, RepeatWrapping as N, PerspectiveCamera as O, SRGBColorSpace as P, TubeGeometry as R, LineSegments as S, MeshBasicMaterial as T, Float32BufferAttribute as _, Box3 as a, HemisphereLight as b, BufferGeometry as c, Color as d, ConeGeometry as f, Euler as g, EdgesGeometry as h, AxesHelper as i, Quaternion as j, Plane as k, CanvasTexture as l, DirectionalLight as m, GLTFExporter as n, Box3Helper as o, CylinderGeometry as p, WebGLRenderer as r, BoxGeometry as s, OBJExporter as t, CatmullRomCurve3 as u, GridHelper as v, Mesh as w, LineBasicMaterial as x, Group as y, Vector2 as z };
+export { Quaternion as A, Vector2 as B, Mesh as C, PerspectiveCamera as D, OrthographicCamera as E, Scene as F, ShaderMaterial as I, SphereGeometry as L, RepeatWrapping as M, RingGeometry as N, Plane as O, SRGBColorSpace as P, TorusGeometry as R, Matrix4 as S, MeshStandardMaterial as T, Vector3 as V, Float32BufferAttribute as _, Box3Helper as a, LineBasicMaterial as b, CanvasTexture as c, Color as d, ConeGeometry as f, Euler as g, EdgesGeometry as h, Box3 as i, Raycaster as j, PlaneGeometry as k, CatmullRomCurve3 as l, DirectionalLight as m, GLTFExporter as n, BoxGeometry as o, CylinderGeometry as p, WebGLRenderer as r, BufferGeometry as s, OBJExporter as t, CircleGeometry as u, Group as v, MeshBasicMaterial as w, LineSegments as x, HemisphereLight as y, TubeGeometry as z };

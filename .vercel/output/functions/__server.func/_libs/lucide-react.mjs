@@ -505,6 +505,21 @@ var Scan = createLucideIcon("scan", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Settings = createLucideIcon("settings", [["path", {
+	d: "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z",
+	key: "1qme2f"
+}], ["circle", {
+	cx: "12",
+	cy: "12",
+	r: "3",
+	key: "1v7zrd"
+}]]);
+/**
+* @license lucide-react v0.510.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Spline = createLucideIcon("spline", [
 	["circle", {
 		cx: "19",
@@ -691,4 +706,4 @@ var X = createLucideIcon("x", [["path", {
 	key: "d8bk6v"
 }]]);
 //#endregion
-export { Aperture as A, Eraser as C, Copy as D, Cuboid as E, Circle as O, EyeOff as S, Cylinder as T, Minus as _, Triangle as a, FlipHorizontal2 as b, Square as c, RotateCcw as d, Redo2 as f, Move as g, Orbit as h, Undo2 as i, Box as k, Spline as l, PenLine as m, WandSparkles as n, TriangleAlert as o, Plus as p, Upload as r, Trash2 as s, X as t, Scan as u, Layers as v, Download as w, Eye as x, House as y };
+export { Box as A, EyeOff as C, Cuboid as D, Cylinder as E, Copy as O, Eye as S, Download as T, Move as _, Triangle as a, House as b, Square as c, Scan as d, RotateCcw as f, Orbit as g, PenLine as h, Undo2 as i, Aperture as j, Circle as k, Spline as l, Plus as m, WandSparkles as n, TriangleAlert as o, Redo2 as p, Upload as r, Trash2 as s, X as t, Settings as u, Minus as v, Eraser as w, FlipHorizontal2 as x, Layers as y };

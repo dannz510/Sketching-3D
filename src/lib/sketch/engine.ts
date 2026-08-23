@@ -6,6 +6,10 @@ import {
   IDENTITY,
   type BrushId,
   type CameraState,
+  type AppState,
+  type DepthMode,
+  type GridStyle,
+  type SurfaceMode,
   type Layer,
   type PlaneId,
   type Project,
@@ -19,6 +23,8 @@ import {
   type Vec3,
 } from "./types";
 import { clamp, uid } from "@/lib/utils";
+import { JoystickGizmo } from "./joystick-gizmo";
+import { snapStrokes } from "./snap";
 
 export type EngineSnapshot = {
   tool: Tool;
@@ -43,9 +49,15 @@ export type EngineSnapshot = {
   tiltOn: boolean;
   grid: boolean;
   depthCue: boolean;
+  gridStyle: GridStyle;
+  planeEdit: boolean;
+  autoGuide: boolean;
+  depthMode: DepthMode;
   toast: string | null;
   transformMode: "move" | "rotate" | "scale";
   axisLock: "off" | "x" | "y" | "z";
+  surfaceMode: SurfaceMode;
+  state: AppState;
 };
 
 type UndoItem =
@@ -97,11 +109,18 @@ export class SketchEngine {
   tiltOn = true;
   grid = true;
   depthCue = true;
+  gridStyle: GridStyle = "dot";
+  planeEdit = false;
   walk = false;
   transformMode: "move" | "rotate" | "scale" = "move";
   axisLock: "off" | "x" | "y" | "z" = "off";
+  surfaceMode: SurfaceMode = "rotate";
+  autoGuide = true;
+  state: AppState = "STROKE_DRAW";
+  depthMode: DepthMode = "guide";
   toast: string | null = null;
   private toastTimer = 0;
+  private guideTransform = new THREE.Matrix4();
 
   private strokes: Stroke[] = [];
   private meshes = new Map<string, THREE.Object3D>();
@@ -132,6 +151,7 @@ export class SketchEngine {
   private surfMesh: THREE.Mesh | null = null;
   private gridMesh: THREE.Mesh | null = null;
   private frostMesh: THREE.Mesh | null = null;
+  private surfaceWire: THREE.LineSegments | null = null;
   private ray = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
   private pointer = { x: 0, y: 0, down: false, id: -1, buttons: 0 };
@@ -162,6 +182,18 @@ export class SketchEngine {
   private ro: ResizeObserver | null = null;
   private lastW = 0;
   private lastH = 0;
+  private cameraMovedSinceStroke = false;
+  private lastFacingDirection = new THREE.Vector3(0, 0, -1);
+  private joy = new JoystickGizmo();
+  private joyDrag:
+    | null
+    | {
+        part: "inner" | "ring" | "depth";
+        startAngle: number;
+        appliedAngle: number;
+        lastHit: THREE.Vector3 | null;
+        lastY: number;
+      } = null;
 
   constructor(host: HTMLElement, bg = "#EDE8DC") {
     this.host = host;
@@ -184,6 +216,7 @@ export class SketchEngine {
 
     this.scene.background = new THREE.Color(bg);
     this.scene.add(this.surfGroup, this.strokeRoot, this.liveGroup, this.gizmo);
+    this.scene.add(this.joy.group);
 
     const hemi = new THREE.HemisphereLight(0xf5f0e6, 0x6b6458, 1.05);
     const dir = new THREE.DirectionalLight(0xffffff, 0.55);
@@ -191,10 +224,6 @@ export class SketchEngine {
     const fill = new THREE.DirectionalLight(0xcfe0d8, 0.25);
     fill.position.set(-6, 4, -4);
     this.scene.add(hemi, dir, fill);
-
-    const worldGrid = new THREE.GridHelper(24, 24, 0x8a7a62, 0xc9bba6);
-    worldGrid.position.y = -0.001;
-    this.scene.add(worldGrid);
 
     this.rebuildSurface();
     this.resize();
@@ -214,6 +243,12 @@ export class SketchEngine {
   }
   private emit() {
     this.listeners.forEach((f) => f());
+    this.updateJoyVisibility();
+  }
+  private updateJoyVisibility() {
+    this.joy.setActive(
+      this.planeEdit && this.state === "GUIDE_EDIT" && this.surface.kind === "plane",
+    );
   }
   snapshot(): EngineSnapshot {
     return {
@@ -245,9 +280,15 @@ export class SketchEngine {
       tiltOn: this.tiltOn,
       grid: this.grid,
       depthCue: this.depthCue,
+      gridStyle: this.gridStyle,
+      planeEdit: this.planeEdit,
+      autoGuide: this.autoGuide,
+      depthMode: this.depthMode,
       toast: this.toast,
       transformMode: this.transformMode,
       axisLock: this.axisLock,
+      surfaceMode: this.surfaceMode,
+      state: this.state,
     };
   }
 
@@ -298,6 +339,8 @@ export class SketchEngine {
 
   setTool(t: Tool) {
     this.tool = t;
+    if (t === "orbit" || t === "pan") this.state = "NAVIGATE";
+    else if (t === "draw" || t === "shape") this.state = this.planeEdit ? "GUIDE_EDIT" : "STROKE_DRAW";
     if (t !== "select") this.clearSelection();
     this.emit();
   }
@@ -360,6 +403,56 @@ export class SketchEngine {
     this.dirty = true;
     this.emit();
   }
+  setGridStyle(style: GridStyle) {
+    this.gridStyle = style;
+    this.rebuildSurface();
+    this.emit();
+  }
+  setPlaneEdit(v: boolean) {
+    this.planeEdit = v;
+    this.state = v ? "GUIDE_EDIT" : "STROKE_DRAW";
+    const material = this.surfMesh?.material;
+    if (material && !Array.isArray(material)) material.opacity = v ? 0.38 : 0.12;
+    if (this.gridMesh) this.gridMesh.visible = this.grid && v;
+    if (this.surfaceWire) {
+      const material = this.surfaceWire.material;
+      if (!Array.isArray(material)) material.opacity = v ? 0.45 : 0.16;
+    }
+    this.dirty = true;
+    this.emit();
+  }
+  setAutoGuide(v: boolean) {
+    this.autoGuide = v;
+    this.emit();
+  }
+  setDepthMode(mode: DepthMode) {
+    this.depthMode = mode;
+    this.emit();
+  }
+  createGuideFromView(anchor: THREE.Vector3) {
+    const cameraDirection = new THREE.Vector3();
+    this.activeCam().getWorldDirection(cameraDirection);
+    const desiredNormal = cameraDirection.clone().negate();
+    const desired = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 0, 1),
+      desiredNormal,
+    );
+    const euler = new THREE.Euler().setFromQuaternion(desired, "XYZ");
+    this.surface.guideId = uid("guide");
+    this.surface.plane = "xz";
+    this.surface.pos = fromV3(anchor);
+    this.surface.euler = { x: euler.x, y: euler.y, z: euler.z };
+    this.syncSurf();
+    this.say("Guide aligned to view");
+    this.emit();
+  }
+  startNewGuide() {
+    this.createGuideFromView(this.cam.target.clone());
+    this.state = "GUIDE_EDIT";
+    this.planeEdit = true;
+    this.say("New guide");
+    this.emit();
+  }
   setTransformMode(m: "move" | "rotate" | "scale") {
     this.transformMode = m;
     this.emit();
@@ -389,8 +482,88 @@ export class SketchEngine {
     this.syncSurf();
     this.emit();
   }
+  resetSurface() {
+    this.surface.pos = { x: 0, y: 0, z: 0 };
+    this.surface.euler = { x: 0, y: 0, z: 0 };
+    this.surface.scale = 1;
+    this.syncSurf();
+    this.say("Surface reset");
+    this.emit();
+  }
+  alignViewToSurface() {
+    this.walk = false;
+    const n = this.surfaceUp().normalize();
+    this.cam.target.copy(v3(this.surface.pos));
+    this.cam.theta = Math.atan2(n.x, n.z);
+    this.cam.phi = Math.acos(clamp(n.y, -1, 1));
+    this.cam.radius = 10;
+    this.updCam();
+    this.say("View aligned to surface");
+    this.emit();
+  }
+  alignSurfaceToView() {
+    const viewNormal = new THREE.Vector3().subVectors(this.activeCam().position, this.cam.target).normalize();
+    const base = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 0, 1),
+      PNORMALS[this.surface.plane],
+    );
+    const desired = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 0, 1),
+      viewNormal,
+    );
+    const local = desired.multiply(base.invert());
+    const euler = new THREE.Euler().setFromQuaternion(local, "XYZ");
+    this.surface.euler = { x: euler.x, y: euler.y, z: euler.z };
+    this.syncSurf();
+    this.say("Surface aligned to view");
+    this.emit();
+  }
+  private realignGuideForCurrentStroke() {
+    const cameraDirection = new THREE.Vector3();
+    this.activeCam().getWorldDirection(cameraDirection);
+    const currentOffset = v3(this.surface.pos).sub(this.cam.target).dot(cameraDirection);
+    const desired = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 0, 1),
+      cameraDirection.clone().negate(),
+    );
+    const base = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 0, 1),
+      PNORMALS[this.surface.plane],
+    );
+    const local = desired.multiply(base.invert());
+    const euler = new THREE.Euler().setFromQuaternion(local, "XYZ");
+    // A camera turn starts a new drawing frame. Existing strokes stay where
+    // they were created; only the new stroke group uses the new guide.
+    this.surface.guideId = uid("guide");
+    this.surface.pos = fromV3(this.cam.target.clone().addScaledVector(cameraDirection, currentOffset));
+    this.surface.euler = { x: euler.x, y: euler.y, z: euler.z };
+    this.syncSurf();
+    this.cameraMovedSinceStroke = false;
+  }
   scaleSurface(d: number) {
     this.surface.scale = clamp(this.surface.scale * d, 0.25, 8);
+    this.syncSurf();
+    this.emit();
+  }
+  setSurfaceMode(mode: "move" | "rotate" | "scale") {
+    this.surfaceMode = mode;
+    this.emit();
+  }
+  dragSurface(axis: "x" | "y" | "z", delta: number) {
+    if (this.surfaceMode === "move") {
+      this.nudgeSurface(axis, delta * 0.035);
+      return;
+    }
+    if (this.surfaceMode === "rotate") {
+      this.rotateSurface(axis, delta * 0.012);
+      return;
+    }
+    this.scaleSurface(Math.exp(delta * 0.004));
+  }
+  moveSurfaceDepth(delta: number) {
+    const direction = new THREE.Vector3();
+    this.activeCam().getWorldDirection(direction);
+    this.surface.pos = fromV3(v3(this.surface.pos).addScaledVector(direction, delta));
     this.syncSurf();
     this.emit();
   }
@@ -417,6 +590,7 @@ export class SketchEngine {
     this.cam.phi = Math.PI / 3;
     this.cam.radius = 12;
     this.cam.target.set(0, 0.4, 0);
+    this.cameraMovedSinceStroke = true;
     this.updCam();
     this.say("View reset");
     this.emit();
@@ -424,6 +598,7 @@ export class SketchEngine {
 
   presetView(name: "front" | "top" | "iso" | "left") {
     this.walk = false;
+    this.cameraMovedSinceStroke = true;
     if (name === "front") {
       this.cam.theta = 0;
       this.cam.phi = Math.PI / 2;
@@ -572,6 +747,74 @@ export class SketchEngine {
     this.say("Duplicated");
   }
 
+  /** Copy every stroke of the active guide deeper along its normal and
+   *  connect matching corners — the fast way to turn a 2D face into a box. */
+  extrudeGuide(depth = 2) {
+    const source = this.strokes.filter((s) => s.guideId === this.surface.guideId);
+    if (!source.length) {
+      this.say("Draw on this guide first");
+      return;
+    }
+    const normal = this.surfaceUp().normalize();
+    const camDir = new THREE.Vector3();
+    this.activeCam().getWorldDirection(camDir);
+    const dir = normal.dot(camDir) > 0 ? normal.clone().negate() : normal.clone();
+    const created: Stroke[] = [];
+    const ends: { a: THREE.Vector3; b: THREE.Vector3 }[] = [];
+    for (const s of source) {
+      const copy: Stroke = {
+        ...s,
+        id: uid("s"),
+        pts: s.pts.map((p) => ({
+          x: p.x + dir.x * depth,
+          y: p.y + dir.y * depth,
+          z: p.z + dir.z * depth,
+        })),
+        widths: s.widths.slice(),
+        matrix: IDENTITY.slice(),
+      };
+      created.push(copy);
+      ends.push({ a: v3(s.pts[0]), b: v3(copy.pts[0]) });
+      if (s.pts.length > 1) {
+        ends.push({ a: v3(s.pts[s.pts.length - 1]), b: v3(copy.pts[s.pts.length - 1]) });
+      }
+    }
+    const seen = new Set<string>();
+    const connectors: Stroke[] = [];
+    for (const { a, b } of ends) {
+      const key = [a, b]
+        .map((p) => [p.x, p.y, p.z].map((n) => Math.round(n * 20)).join(","))
+        .sort()
+        .join("|");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const pts: Vec3[] = [];
+      for (let i = 0; i <= 6; i++) pts.push(fromV3(a.clone().lerp(b, i / 6)));
+      connectors.push({
+        id: uid("s"),
+        pts,
+        widths: pts.map(() => Math.max(0.6, this.size * 0.75)),
+        color: this.color,
+        opacity: this.opacity,
+        size: this.size,
+        brush: "ink",
+        layer: this.layer,
+        flat: false,
+        matrix: IDENTITY.slice(),
+        guideId: this.surface.guideId,
+      });
+    }
+    const all = [...created, ...connectors];
+    for (const s of all) {
+      this.strokes.push(s);
+      this.attach(s);
+    }
+    this.pushUndo({ type: "add", strokes: all });
+    this.dirty = true;
+    this.emit();
+    this.say("Face extruded");
+  }
+
   applyJoystick(dx: number, dy: number) {
     if (!this.selected.size) return;
     const ids = [...this.selected];
@@ -616,6 +859,99 @@ export class SketchEngine {
     this._xformBefore ??= before;
     this._xformIds = ids;
   }
+  // ── v8-style guide joystick (drag directly on canvas) ─────────
+  private beginJoyDrag(part: "inner" | "ring" | "depth", e: PointerEvent) {
+    this.setNdc(e.clientX, e.clientY);
+    let startAngle = 0;
+    if (part === "ring") {
+      const c = this.joyScreenCenter();
+      startAngle = Math.atan2(e.clientY - c.y, e.clientX - c.x);
+    }
+    let lastHit: THREE.Vector3 | null = null;
+    if (part === "inner") {
+      this.ray.setFromCamera(this.ndc, this.activeCam());
+      const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+        this.surfaceUp(),
+        this.surfGroup.position,
+      );
+      lastHit = this.ray.ray.intersectPlane(plane, new THREE.Vector3());
+    }
+    this.joyDrag = { part, startAngle, appliedAngle: 0, lastHit, lastY: e.clientY };
+    window.addEventListener("pointermove", this.onJoyMove);
+    window.addEventListener("pointerup", this.onJoyUp);
+    window.addEventListener("pointercancel", this.onJoyUp);
+  }
+
+  private joyScreenCenter() {
+    const p = this.surfGroup.position.clone().project(this.activeCam());
+    return {
+      x: this.rect.left + ((p.x + 1) / 2) * this.rect.width,
+      y: this.rect.top + ((1 - p.y) / 2) * this.rect.height,
+    };
+  }
+
+  private rotateGuideAboutNormal(angle: number) {
+    const n = this.surfaceUp().normalize();
+    const q = new THREE.Quaternion().setFromAxisAngle(n, angle);
+    const next = q.multiply(this.surfGroup.quaternion.clone());
+    const base = new THREE.Quaternion().setFromUnitVectors(
+      new THREE.Vector3(0, 0, 1),
+      PNORMALS[this.surface.plane],
+    );
+    const local = next.multiply(base.invert());
+    const euler = new THREE.Euler().setFromQuaternion(local, "XYZ");
+    this.surface.euler = { x: euler.x, y: euler.y, z: euler.z };
+    this.syncSurf();
+    this.emit();
+  }
+
+  private onJoyMove = (e: PointerEvent) => {
+    const drag = this.joyDrag;
+    if (!drag) return;
+    if (drag.part === "inner") {
+      this.setNdc(e.clientX, e.clientY);
+      this.ray.setFromCamera(this.ndc, this.activeCam());
+      const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(
+        this.surfaceUp(),
+        this.surfGroup.position,
+      );
+      const hit = this.ray.ray.intersectPlane(plane, new THREE.Vector3());
+      if (!hit || !drag.lastHit) return;
+      const delta = hit.clone().sub(drag.lastHit);
+      if (delta.lengthSq() < 1e-9) return;
+      drag.lastHit = hit;
+      this.surface.pos = fromV3(v3(this.surface.pos).add(delta));
+      this.syncSurf();
+      this.emit();
+      return;
+    }
+    if (drag.part === "ring") {
+      const c = this.joyScreenCenter();
+      const angle = Math.atan2(e.clientY - c.y, e.clientX - c.x);
+      let total = angle - drag.startAngle;
+      while (total > Math.PI) total -= Math.PI * 2;
+      while (total < -Math.PI) total += Math.PI * 2;
+      const step = e.altKey ? 0 : Math.PI / 12;
+      const target = step ? Math.round(total / step) * step : total;
+      const delta = target - drag.appliedAngle;
+      if (Math.abs(delta) < 1e-6) return;
+      drag.appliedAngle = target;
+      this.rotateGuideAboutNormal(delta);
+      return;
+    }
+    const dy = e.clientY - drag.lastY;
+    drag.lastY = e.clientY;
+    if (!dy) return;
+    this.moveSurfaceDepth(dy * this.cam.radius * 0.0016);
+  };
+
+  private onJoyUp = () => {
+    this.joyDrag = null;
+    window.removeEventListener("pointermove", this.onJoyMove);
+    window.removeEventListener("pointerup", this.onJoyUp);
+    window.removeEventListener("pointercancel", this.onJoyUp);
+  };
+
   private _xformBefore: number[][] | null = null;
   private _xformIds: string[] = [];
   commitTransform() {
@@ -687,7 +1023,18 @@ export class SketchEngine {
       o.zoom = 1 / zoom;
       o.updateProjectionMatrix();
     }
+    this.refreshCameraFacingStrokes();
     this.dirty = true;
+  }
+
+  private refreshCameraFacingStrokes() {
+    const direction = new THREE.Vector3();
+    this.activeCam().getWorldDirection(direction);
+    if (direction.dot(this.lastFacingDirection) > 0.9995) return;
+    this.lastFacingDirection.copy(direction);
+    for (const stroke of this.strokes) {
+      if (stroke.flat) this.rebuildOne(stroke);
+    }
   }
 
   private loop = (t: number) => {
@@ -727,6 +1074,11 @@ export class SketchEngine {
       setKeys: (codes: string[]) => {
         this.keys = new Set(codes);
       },
+      pickJoy: (cx: number, cy: number) => {
+        this.rect = this.renderer.domElement.getBoundingClientRect();
+        this.setNdc(cx, cy);
+        return this.joy.pick(this.ndc, this.activeCam());
+      },
     };
   }
 
@@ -740,6 +1092,7 @@ export class SketchEngine {
     this.surfMesh = null;
     this.gridMesh = null;
     this.frostMesh = null;
+    this.surfaceWire = null;
     const kind = this.surface.kind;
     let geo: THREE.BufferGeometry;
     if (kind === "cube") geo = new THREE.BoxGeometry(3, 3, 3, 4, 4, 4);
@@ -753,14 +1106,14 @@ export class SketchEngine {
     const fill = new THREE.MeshStandardMaterial({
       color: 0xb7a78c,
       transparent: true,
-      opacity: 0.28,
+      opacity: this.planeEdit ? 0.38 : 0.12,
       side: THREE.DoubleSide,
       depthWrite: false,
       roughness: 0.95,
       metalness: 0,
     });
     this.surfMesh = new THREE.Mesh(geo, fill);
-    this.surfMesh.renderOrder = 1;
+    this.surfMesh.renderOrder = 0;
     this.surfGroup.add(this.surfMesh);
 
     const wire = new THREE.LineSegments(
@@ -773,6 +1126,7 @@ export class SketchEngine {
       }),
     );
     wire.renderOrder = 2;
+    this.surfaceWire = wire;
     this.surfGroup.add(wire);
 
     if (kind === "plane") {
@@ -785,7 +1139,7 @@ export class SketchEngine {
       });
       this.gridMesh = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), gmat);
       this.gridMesh.renderOrder = 2;
-      this.gridMesh.visible = this.grid;
+      this.gridMesh.visible = this.grid && this.planeEdit;
       this.surfGroup.add(this.gridMesh);
 
       this.frostMesh = new THREE.Mesh(
@@ -804,9 +1158,6 @@ export class SketchEngine {
       this.surfGroup.add(this.frostMesh);
     }
 
-    const axes = new THREE.AxesHelper(1.4);
-    axes.position.set(0, 0, 0.02);
-    this.surfGroup.add(axes);
     this.syncSurf();
   }
 
@@ -817,13 +1168,29 @@ export class SketchEngine {
     cv.height = sz;
     const ctx = cv.getContext("2d")!;
     ctx.clearRect(0, 0, sz, sz);
-    ctx.fillStyle = "rgba(90,70,40,0.7)";
-    ctx.beginPath();
-    ctx.arc(0, 0, 3, 0, Math.PI * 2);
-    ctx.arc(sz, 0, 3, 0, Math.PI * 2);
-    ctx.arc(0, sz, 3, 0, Math.PI * 2);
-    ctx.arc(sz, sz, 3, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.strokeStyle = this.gridStyle === "notebook" ? "rgba(73,112,166,0.32)" : "rgba(90,70,40,0.22)";
+    ctx.fillStyle = "rgba(90,70,40,0.55)";
+    if (this.gridStyle === "dot") {
+      for (let y = 0; y <= sz; y += 16) for (let x = 0; x <= sz; x += 16) {
+        ctx.beginPath();
+        ctx.arc(x, y, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (this.gridStyle === "line" || this.gridStyle === "graph" || this.gridStyle === "notebook") {
+      ctx.lineWidth = this.gridStyle === "graph" ? 1 : 0.7;
+      for (let i = 0; i <= sz; i += this.gridStyle === "notebook" ? 16 : 16) {
+        ctx.beginPath();
+        ctx.moveTo(0, i);
+        ctx.lineTo(sz, i);
+        ctx.stroke();
+        if (this.gridStyle !== "notebook") {
+          ctx.beginPath();
+          ctx.moveTo(i, 0);
+          ctx.lineTo(i, sz);
+          ctx.stroke();
+        }
+      }
+    }
     const tex = new THREE.CanvasTexture(cv);
     tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(40, 40);
@@ -832,6 +1199,7 @@ export class SketchEngine {
   }
 
   private syncSurf() {
+    const previous = this.guideTransform.clone();
     const bq = new THREE.Quaternion().setFromUnitVectors(
       new THREE.Vector3(0, 0, 1),
       PNORMALS[this.surface.plane],
@@ -848,6 +1216,24 @@ export class SketchEngine {
     this.surfGroup.position.copy(v3(this.surface.pos));
     const sc = this.surface.scale;
     this.surfGroup.scale.set(sc, sc, sc);
+    this.surfGroup.updateMatrixWorld(true);
+    const current = this.surfGroup.matrixWorld.clone();
+    if (!previous.equals(new THREE.Matrix4())) {
+      const delta = current.multiply(previous.invert());
+      for (const stroke of this.strokes) {
+        if (stroke.guideId !== this.surface.guideId) continue;
+        const mesh = this.meshes.get(stroke.id);
+        if (mesh) {
+          mesh.applyMatrix4(delta);
+          mesh.updateMatrix();
+          stroke.matrix = mesh.matrix.elements.slice();
+        }
+      }
+    }
+    this.guideTransform.copy(current);
+    this.joy.group.position.copy(this.surfGroup.position);
+    this.joy.group.quaternion.copy(this.surfGroup.quaternion);
+    this.joy.group.scale.setScalar(clamp(this.cam.radius * 0.11, 0.7, 2.4));
     this.dirty = true;
   }
 
@@ -878,6 +1264,36 @@ export class SketchEngine {
     return null;
   }
 
+  private hitDrawingSurface(cx: number, cy: number): THREE.Vector3 | null {
+    if (this.depthMode === "guide") {
+      const p = this.hitSurface(cx, cy);
+      return p ? this.snapToStroke(p) : null;
+    }
+    this.setNdc(cx, cy);
+    this.ray.setFromCamera(this.ndc, this.activeCam());
+    const direction = new THREE.Vector3();
+    this.activeCam().getWorldDirection(direction);
+    const depthPoint = this.activeCam().position.clone().addScaledVector(direction, Math.max(1.5, this.cam.radius * 0.72));
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(direction, depthPoint);
+    const point = new THREE.Vector3();
+    if (Math.abs(this.ray.ray.direction.dot(plane.normal)) < 0.0001) return null;
+    if (!this.ray.ray.intersectPlane(plane, point)) return null;
+    return this.snapToStroke(point);
+  }
+
+  private snapToStroke(point: THREE.Vector3): THREE.Vector3 {
+    const zoom = clamp(this.cam.radius / 12, 0.45, 3);
+    const hit = snapStrokes(point, this.strokes, 0.26 * zoom, 0.15 * zoom);
+    return hit ? hit.point : point;
+  }
+
+  private snapRayToStroke(cx: number, cy: number): THREE.Vector3 | null {
+    this.setNdc(cx, cy);
+    this.ray.setFromCamera(this.ndc, this.activeCam());
+    const hits = this.ray.intersectObjects([...this.meshes.values()], true);
+    return hits[0]?.point.clone() ?? null;
+  }
+
   private hitStroke(cx: number, cy: number): Stroke | null {
     this.setNdc(cx, cy);
     this.ray.setFromCamera(this.ndc, this.activeCam());
@@ -892,7 +1308,9 @@ export class SketchEngine {
 
   // ── strokes ───────────────────────────────────────────────────
   private attach(s: Stroke) {
-    const mesh = buildStrokeMesh(s, this.surfaceUp());
+    const cameraDirection = new THREE.Vector3();
+    this.activeCam().getWorldDirection(cameraDirection);
+    const mesh = buildStrokeMesh(s, cameraDirection);
     if (!mesh) return;
     mesh.userData.sid = s.id;
     mesh.traverse((c) => {
@@ -1067,6 +1485,7 @@ export class SketchEngine {
       layer: this.layer,
       flat: def.flat,
       matrix: IDENTITY.slice(),
+      guideId: this.surface.guideId,
     };
     const all = this.mirrorStrokes(base);
     for (const s of all) this.addStrokeObj(s);
@@ -1085,6 +1504,8 @@ export class SketchEngine {
     const pts = this.raw.map((r) => fromV3(r.p));
     const widths = this.raw.map((r) => r.w);
     const def = brushById(this.brush);
+    const cameraDirection = new THREE.Vector3();
+    this.activeCam().getWorldDirection(cameraDirection);
     const mesh = buildStrokeMesh(
       {
         pts,
@@ -1095,7 +1516,7 @@ export class SketchEngine {
         brush: this.brush,
         flat: def.flat,
       },
-      this.surfaceUp(),
+      cameraDirection,
     );
     if (mesh) this.liveGroup.add(mesh);
     this.dirty = true;
@@ -1203,6 +1624,21 @@ export class SketchEngine {
       this.pointer.y = e.clientY;
       return;
     }
+    if (
+      this.planeEdit &&
+      this.state === "GUIDE_EDIT" &&
+      this.surface.kind === "plane" &&
+      e.button !== 1 &&
+      e.button !== 2 &&
+      !e.altKey
+    ) {
+      this.setNdc(e.clientX, e.clientY);
+      const part = this.joy.pick(this.ndc, this.activeCam());
+      if (part) {
+        this.beginJoyDrag(part, e);
+        return;
+      }
+    }
     if (this.pointers.size === 2) {
       this.cancelDraw();
       const pts = [...this.pointers.values()];
@@ -1230,6 +1666,24 @@ export class SketchEngine {
         radius: this.cam.radius,
         target: this.cam.target.clone(),
       };
+      return;
+    }
+    if (e.pointerType === "touch" && !this.fingerPen) {
+      this.gesture = {
+        kind: "orbit",
+        x: e.clientX,
+        y: e.clientY,
+        dist: 0,
+        theta: this.cam.theta,
+        phi: this.cam.phi,
+        radius: this.cam.radius,
+        target: this.cam.target.clone(),
+      };
+      return;
+    }
+    if (this.planeEdit) {
+      this.pointer.down = true;
+      this.say("Plane edit: use the control gizmo");
       return;
     }
     if (this.tool === "select") {
@@ -1273,7 +1727,14 @@ export class SketchEngine {
       return;
     }
     if (this.tool === "draw" || this.isDrawPointer(e)) {
-      const p = this.hitSurface(e.clientX, e.clientY);
+      if (this.state === "STROKE_DRAW" && this.cameraMovedSinceStroke && this.autoGuide) {
+        this.realignGuideForCurrentStroke();
+      }
+      let p = this.snapRayToStroke(e.clientX, e.clientY) ?? this.hitDrawingSurface(e.clientX, e.clientY);
+      if (this.autoGuide && this.strokes.length === 0 && p) {
+        this.createGuideFromView(p);
+        p = this.hitDrawingSurface(e.clientX, e.clientY);
+      }
       if (!p) return;
       this.drawing = true;
       this.raw = [];
@@ -1304,6 +1765,7 @@ export class SketchEngine {
       this.cam.phi = clamp(g.phi - (my - g.y) * 0.006, 0.08, Math.PI - 0.08);
       if (g.dist > 8) this.cam.radius = clamp(g.radius * (g.dist / dist), 1.2, 48);
       this.updCam();
+      this.cameraMovedSinceStroke = true;
       return;
     }
     if (this.gesture && this.pointers.size === 1) {
@@ -1321,6 +1783,7 @@ export class SketchEngine {
         this.cam.target.copy(this.gesture.target).addScaledVector(right, -dx * k).addScaledVector(up, dy * k);
       }
       this.updCam();
+      this.cameraMovedSinceStroke = true;
       return;
     }
 
@@ -1337,7 +1800,7 @@ export class SketchEngine {
       return;
     }
     if (this.tool === "liquify" && this.pointer.down) {
-      const p = this.hitSurface(e.clientX, e.clientY);
+      const p = this.depthMode === "guide" ? this.hitSurface(e.clientX, e.clientY) : this.hitDrawingSurface(e.clientX, e.clientY);
       if (p && this.liquifyPrev) {
         const dir = p.clone().sub(this.liquifyPrev);
         if (dir.length() > 0.0001) {
@@ -1355,8 +1818,19 @@ export class SketchEngine {
       return;
     }
     if (this.drawing) {
-      const p = this.hitSurface(e.clientX, e.clientY);
+      const p = this.hitDrawingSurface(e.clientX, e.clientY);
       if (!p) return;
+      if (this.axisLock !== "off" && this.raw.length > 0) {
+        const origin = this.raw[0].p;
+        const ax =
+          this.axisLock === "x"
+            ? new THREE.Vector3(1, 0, 0)
+            : this.axisLock === "y"
+              ? new THREE.Vector3(0, 1, 0)
+              : new THREE.Vector3(0, 0, 1);
+        const d = p.clone().sub(origin);
+        p.copy(origin).addScaledVector(ax, d.dot(ax));
+      }
       const def = brushById(this.brush);
       if (!this.lazy) this.lazy = p.clone();
       this.lazy.lerp(p, 0.38);
@@ -1416,6 +1890,7 @@ export class SketchEngine {
       this.raw = [];
       this.lazy = null;
       this.refreshLive();
+      this.cameraMovedSinceStroke = false;
     }
     this.pointer.down = false;
   };
@@ -1527,6 +2002,7 @@ export class SketchEngine {
   dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
+    this.onJoyUp();
     this.ro?.disconnect();
     const el = this.renderer.domElement;
     el.removeEventListener("pointerdown", this.onDown);
@@ -1552,6 +2028,7 @@ declare global {
       getYaw: () => number;
       getSpeed: () => number;
       setKeys?: (codes: string[]) => void;
+      pickJoy?: (cx: number, cy: number) => string | null;
     };
   }
 }

@@ -22,6 +22,7 @@ import {
   Redo2,
   RotateCcw,
   Scan,
+  Settings,
   Spline,
   Square,
   Trash2,
@@ -50,7 +51,7 @@ import {
   readDataUrl,
   readJsonFile,
 } from "@/lib/sketch/export";
-import { PALETTE, type BrushId, type Project, type ShapeKind, type SurfKind, type ThemeId, type Tool } from "@/lib/sketch/types";
+import { PALETTE, type BrushId, type DepthMode, type GridStyle, type Project, type ShapeKind, type SurfKind, type ThemeId, type Tool } from "@/lib/sketch/types";
 import { cn } from "@/lib/utils";
 
 const TOOLS: { id: Tool; icon: typeof PenLine; label: string; key: string }[] = [
@@ -79,6 +80,161 @@ const SHAPES: { id: ShapeKind; label: string }[] = [
   { id: "arc", label: "Arc" },
 ];
 
+function SurfaceGizmo({
+  mode,
+  onMode,
+  onDrag,
+  onDepth,
+  onAlign,
+  onView,
+  onReset,
+  planeEdit,
+  onPlaneEdit,
+  offset,
+  onOffset,
+}: {
+  mode: "move" | "rotate" | "scale";
+  onMode: (mode: "move" | "rotate" | "scale") => void;
+  onDrag: (axis: "x" | "y" | "z", delta: number) => void;
+  onDepth: (delta: number) => void;
+  onAlign: () => void;
+  onView: () => void;
+  onReset: () => void;
+  planeEdit: boolean;
+  onPlaneEdit: (value: boolean) => void;
+  offset: { x: number; y: number };
+  onOffset: (offset: { x: number; y: number }) => void;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const drag = useRef<{ axis: "x" | "y" | "z"; point: number } | null>(null);
+  const [local, setLocal] = useState(true);
+  const depth = useRef(0);
+  const panelDrag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const ctx = canvas?.getContext("2d");
+    if (!canvas || !ctx) return;
+    const dpr = Math.min(window.devicePixelRatio, 2);
+    canvas.width = 150 * dpr;
+    canvas.height = 150 * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, 150, 150);
+    const cx = 75;
+    const cy = 70;
+    ctx.strokeStyle = "rgba(122,106,74,.25)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 55, 0, Math.PI * 2);
+    ctx.stroke();
+    const axes = [
+      { id: "x", x: 33, y: 95, color: "#c45c26" },
+      { id: "y", x: 75, y: 25, color: "#2f7d4a" },
+      { id: "z", x: 115, y: 98, color: "#2c5a8c" },
+    ];
+    for (const axis of axes) {
+      ctx.strokeStyle = axis.color;
+      ctx.fillStyle = axis.color;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(axis.x, axis.y);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(axis.x, axis.y, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#fffdf8";
+      ctx.font = "bold 8px ui-monospace";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(axis.id.toUpperCase(), axis.x, axis.y);
+    }
+    ctx.fillStyle = "#fffdf8";
+    ctx.beginPath();
+    ctx.arc(cx, cy, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#7a7368";
+    ctx.stroke();
+  }, [local, mode]);
+  const endDrag = () => {
+    drag.current = null;
+  };
+  return (
+    <div className="panel absolute bottom-24 right-[260px] z-30 hidden w-[190px] p-2 md:block" style={{ transform: `translate(${offset.x}px, ${offset.y}px)` }}>
+      <div
+        className="flex cursor-grab items-center justify-between touch-none active:cursor-grabbing"
+        onPointerDown={(event) => {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          panelDrag.current = { x: event.clientX, y: event.clientY, ox: offset.x, oy: offset.y };
+        }}
+        onPointerMove={(event) => {
+          const start = panelDrag.current;
+          if (!start) return;
+          const next = { x: start.ox + event.clientX - start.x, y: start.oy + event.clientY - start.y };
+          onOffset({ x: Math.max(-window.innerWidth + 220, Math.min(window.innerWidth - 220, next.x)), y: Math.max(-window.innerHeight + 180, Math.min(window.innerHeight - 180, next.y)) });
+        }}
+        onPointerUp={() => { panelDrag.current = null; }}
+        onPointerCancel={() => { panelDrag.current = null; }}
+      >
+        <span className="text-[9px] font-semibold uppercase tracking-wider text-muted">Control</span>
+        <div className="flex items-center gap-1">
+          <button className={cn("rounded border px-1.5 py-0.5 text-[8px]", planeEdit ? "border-accent bg-accent-soft text-accent" : "border-border text-muted")} onClick={() => onPlaneEdit(!planeEdit)}>
+            {planeEdit ? "EDIT" : "DRAW"}
+          </button>
+          <button className="rounded border border-border px-1.5 py-0.5 text-[8px] text-muted" onClick={() => setLocal((value) => !value)}>
+            {local ? "LCL" : "WLD"}
+          </button>
+        </div>
+      </div>
+      <div className="mt-1 flex gap-1"><button className="flex-1 rounded border border-accent bg-accent-soft py-1 text-[8px]">NAV</button><button className="flex-1 rounded border border-border py-1 text-[8px] text-muted">PERSP</button></div>
+      <canvas
+        ref={canvasRef}
+        className="mx-auto mt-1 block h-[150px] w-[150px] touch-none"
+        onPointerDown={(event) => {
+          const rect = event.currentTarget.getBoundingClientRect();
+          const x = event.clientX - rect.left;
+          const y = event.clientY - rect.top;
+          const points = [{ axis: "x" as const, x: 33, y: 95 }, { axis: "y" as const, x: 75, y: 25 }, { axis: "z" as const, x: 115, y: 98 }];
+          const nearest = points.reduce((best, point) => Math.hypot(point.x - x, point.y - y) < Math.hypot(best.x - x, best.y - y) ? point : best);
+          event.currentTarget.setPointerCapture(event.pointerId);
+          drag.current = { axis: nearest.axis, point: event.clientY };
+        }}
+        onPointerMove={(event) => {
+          if (!drag.current) return;
+          const delta = drag.current.point - event.clientY;
+          if (Math.abs(delta) < 1) return;
+          drag.current.point = event.clientY;
+          onDrag(drag.current.axis, delta);
+        }}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        title="Drag a colored axis"
+      />
+      <label className="mb-2 block text-[9px] uppercase tracking-wider text-muted">
+        Depth
+        <input className="mt-1 w-full accent-accent" type="range" min={-2} max={2} step={0.02} defaultValue={0} onChange={(event) => {
+          const next = Number(event.target.value);
+          onDepth((next - depth.current) * 0.35);
+          depth.current = next;
+        }} />
+      </label>
+      <div className="mb-2 grid grid-cols-3 gap-1">
+        {(["move", "rotate", "scale"] as const).map((item) => (
+          <button key={item} className={cn("rounded border py-1 text-[9px] uppercase", mode === item ? "border-accent bg-accent-soft text-accent" : "border-border text-muted")} onClick={() => onMode(item)}>
+            {item === "move" ? "Move" : item === "rotate" ? "Rot" : "Scale"}
+          </button>
+        ))}
+      </div>
+      <div className="mt-2 grid grid-cols-2 gap-1">
+        <button className="rounded border border-border py-1 text-[9px] text-muted" onClick={onAlign}>FACE</button>
+        <button className="rounded border border-border py-1 text-[9px] text-muted" onClick={onView}>VIEW</button>
+      </div>
+      <div className="mt-1">
+        <button className="w-full rounded border border-border py-1 text-[9px] text-muted" onClick={onReset}>RESET</button>
+      </div>
+    </div>
+  );
+}
+
 export function StudioApp({ projectId }: { projectId?: string }) {
   const nav = useNavigate();
   const hostRef = useRef<HTMLDivElement>(null);
@@ -88,16 +244,25 @@ export function StudioApp({ projectId }: { projectId?: string }) {
   const [name, setName] = useState("Untitled sketch");
   const [ready, setReady] = useState(false);
   const [uiHidden, setUiHidden] = useState(false);
-  const [rightOpen, setRightOpen] = useState(true);
-  const [tab, setTab] = useState<"color" | "brush" | "layer" | "sym" | "surf">("color");
+  const [rightOpen, setRightOpen] = useState(false);
+  const [tab, setTab] = useState<"color" | "brush" | "layer" | "sym" | "surf" | "settings">("color");
   const [radial, setRadial] = useState<{ x: number; y: number } | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [arOn, setArOn] = useState(false);
   const [theme, setTheme] = useState<ThemeId>("paper");
   const [pages, setPages] = useState(projRef.current.pages);
   const [pageIdx, setPageIdx] = useState(0);
-  const [mobileSheet, setMobileSheet] = useState<null | "tools" | "color">(null);
+  const [mobileSheet, setMobileSheet] = useState<null | "tools" | "color" | "surface">(null);
+  const [controlOffset, setControlOffset] = useState({ x: 0, y: 0 });
+  const [inspectorOffset, setInspectorOffset] = useState({ x: 0, y: 0 });
+  const [quickOffset, setQuickOffset] = useState({ x: 0, y: 0 });
+  const quickDrag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
+  const quickMoved = useRef(false);
+  const inspectorDrag = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
   const saveTimer = useRef(0);
+  const saveLayout = (patch: Partial<ReturnType<typeof loadSettings>>) => {
+    saveSettings({ ...loadSettings(), ...patch });
+  };
 
   const bump = useCallback(() => {
     const e = engRef.current;
@@ -109,6 +274,9 @@ export function StudioApp({ projectId }: { projectId?: string }) {
     setTheme(settings.theme);
     document.body.dataset.theme = settings.theme;
     setUiHidden(settings.uiHidden);
+    setControlOffset(settings.controlOffset);
+    setInspectorOffset(settings.inspectorOffset);
+    setQuickOffset(settings.quickOffset);
   }, []);
 
   useEffect(() => {
@@ -131,6 +299,7 @@ export function StudioApp({ projectId }: { projectId?: string }) {
       engRef.current = engine;
       applyProjectSurface(engine, proj);
       engine.setFingerPen(loadSettings().fingerPen);
+      engine.setGridStyle(loadSettings().gridStyle);
       unsub = engine.subscribe(bump);
       bump();
       setReady(true);
@@ -297,7 +466,7 @@ export function StudioApp({ projectId }: { projectId?: string }) {
 
   return (
     <div className="relative h-dvh w-full overflow-hidden bg-bg text-ink">
-      <div ref={hostRef} className="absolute inset-0 bg-bg" />
+      <div ref={hostRef} className="absolute inset-0 touch-none bg-bg" />
 
       {!ready && (
         <div className="absolute inset-0 z-20 grid place-items-center bg-bg">
@@ -359,7 +528,7 @@ export function StudioApp({ projectId }: { projectId?: string }) {
 
       {/* Left rail */}
       {!uiHidden && (
-        <aside className="panel absolute bottom-24 left-3 top-16 z-30 hidden w-[52px] flex-col items-center gap-1 overflow-y-auto py-2 no-scrollbar md:flex">
+        <aside className="panel absolute bottom-24 left-3 top-16 z-30 hidden w-[52px] flex-col items-center gap-1 overflow-y-auto py-2 no-scrollbar">
           {TOOLS.map((t) => (
             <button
               key={t.id}
@@ -386,8 +555,24 @@ export function StudioApp({ projectId }: { projectId?: string }) {
 
       {/* Right inspector */}
       {!uiHidden && rightOpen && (
-        <aside className="panel absolute bottom-24 right-3 top-16 z-30 hidden w-[240px] flex-col overflow-hidden md:flex">
-          <div className="flex border-b border-border">
+        <aside className="panel absolute bottom-24 right-3 top-16 z-30 hidden w-[240px] flex-col overflow-hidden md:flex" style={{ transform: `translate(${inspectorOffset.x}px, ${inspectorOffset.y}px)` }}>
+          <div
+            className="flex cursor-grab touch-none border-b border-border active:cursor-grabbing"
+            onPointerDown={(event) => {
+              event.currentTarget.setPointerCapture(event.pointerId);
+              inspectorDrag.current = { x: event.clientX, y: event.clientY, ox: inspectorOffset.x, oy: inspectorOffset.y };
+            }}
+            onPointerMove={(event) => {
+              const start = inspectorDrag.current;
+              if (!start) return;
+              const next = { x: start.ox + event.clientX - start.x, y: start.oy + event.clientY - start.y };
+              const bounded = { x: Math.max(-window.innerWidth + 260, Math.min(window.innerWidth - 260, next.x)), y: Math.max(-window.innerHeight + 140, Math.min(window.innerHeight - 140, next.y)) };
+              setInspectorOffset(bounded);
+              saveLayout({ inspectorOffset: bounded });
+            }}
+            onPointerUp={() => { inspectorDrag.current = null; }}
+            onPointerCancel={() => { inspectorDrag.current = null; }}
+          >
             {(
               [
                 ["color", "Color"],
@@ -395,6 +580,7 @@ export function StudioApp({ projectId }: { projectId?: string }) {
                 ["layer", "Layer"],
                 ["sym", "Sym"],
                 ["surf", "Surf"],
+                ["settings", "Settings"],
               ] as const
             ).map(([id, label]) => (
               <button
@@ -604,6 +790,37 @@ export function StudioApp({ projectId }: { projectId?: string }) {
                     </button>
                   ))}
                 </div>
+                <div className="rounded-lg border border-border bg-bg/40 p-2">
+                  <div className="mb-2 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-muted">
+                    <span>Surface transform</span>
+                    <span className="font-mono text-[9px] text-subtle">
+                      {Math.round((snap.surface.euler.x * 180) / Math.PI)}° / {Math.round((snap.surface.euler.y * 180) / Math.PI)}° / {Math.round((snap.surface.euler.z * 180) / Math.PI)}°
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-1 text-[10px]">
+                    {(["x", "y", "z"] as const).map((axis) => (
+                      <div key={axis} className="flex items-center gap-1">
+                        <span className={cn("w-3 font-semibold", axis === "x" ? "text-axis-x" : axis === "y" ? "text-axis-y" : "text-axis-z")}>
+                          {axis.toUpperCase()}
+                        </span>
+                        <button className="h-6 flex-1 rounded border border-border" onClick={() => e?.rotateSurface(axis, -Math.PI / 12)}>-</button>
+                        <button className="h-6 flex-1 rounded border border-border" onClick={() => e?.rotateSurface(axis, Math.PI / 12)}>+</button>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 gap-1">
+                    <Button size="sm" variant="outline" onClick={() => e?.alignViewToSurface()}>
+                      <Orbit className="size-3" /> Align
+                    </Button>
+                    <Button size="sm" variant="outline" onClick={() => e?.resetSurface()}>
+                      <RotateCcw className="size-3" /> Reset
+                    </Button>
+                  </div>
+                  <div className="mt-2 flex justify-between text-[9px] text-muted">
+                    <span>POS {snap.surface.pos.x.toFixed(1)}, {snap.surface.pos.y.toFixed(1)}, {snap.surface.pos.z.toFixed(1)}</span>
+                    <span>SCALE {snap.surface.scale.toFixed(2)}</span>
+                  </div>
+                </div>
                 <div className="grid grid-cols-3 gap-1 text-[11px]">
                   <span className="text-axis-x">X</span>
                   <button className="rounded-md border border-border" onClick={() => e?.nudgeSurface("x", -0.2)}>
@@ -660,17 +877,109 @@ export function StudioApp({ projectId }: { projectId?: string }) {
                 </label>
               </div>
             )}
+            {tab === "settings" && snap && (
+              <div className="space-y-3">
+                <div>
+                  <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted">Theme</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(["paper", "dark", "light", "eink"] as ThemeId[]).map((th) => (
+                      <button key={th} className={cn("rounded-lg border py-2 text-[10px] uppercase", theme === th ? "border-accent bg-accent-soft" : "border-border")} onClick={() => {
+                        const bg = th === "dark" ? "#161412" : th === "light" ? "#F4F5F7" : th === "eink" ? "#FFFFFF" : "#EDE8DC";
+                        setTheme(th);
+                        document.body.dataset.theme = th;
+                        saveSettings({ ...loadSettings(), theme: th });
+                        e?.setBg(bg);
+                        projRef.current.bg = bg;
+                        projRef.current.theme = th;
+                      }}>{th}</button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted">Canvas background</div>
+                  <div className="flex items-center gap-2 rounded-lg border border-border p-2">
+                    <input type="color" value={projRef.current.bg} onChange={(event) => { e?.setBg(event.target.value); projRef.current.bg = event.target.value; }} className="size-8 cursor-pointer rounded border-0 bg-transparent p-0" />
+                    <span className="font-mono text-[10px] text-muted">{projRef.current.bg}</span>
+                  </div>
+                </div>
+                <div>
+                  <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-muted">Grid style</div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(["clean", "dot", "line", "graph", "notebook"] as GridStyle[]).map((style) => (
+                      <button key={style} className={cn("rounded-lg border py-2 text-[10px] uppercase", snap.gridStyle === style ? "border-accent bg-accent-soft" : "border-border")} onClick={() => { e?.setGridStyle(style); saveLayout({ gridStyle: style }); }}>{style}</button>
+                    ))}
+                  </div>
+                </div>
+                <label className="flex items-center justify-between rounded-lg border border-border px-2 py-2 text-xs">
+                  Plane Edit
+                  <input type="checkbox" checked={snap.planeEdit} onChange={(event) => e?.setPlaneEdit(event.target.checked)} />
+                </label>
+              </div>
+            )}
           </div>
         </aside>
       )}
 
       {!uiHidden && (
         <button
-          className="absolute right-3 top-[4.6rem] z-30 hidden size-8 place-items-center rounded-lg text-muted md:grid"
+          className="absolute right-3 top-3 z-30 hidden size-8 place-items-center rounded-lg text-muted md:grid"
           onClick={() => setRightOpen((v) => !v)}
         >
           {rightOpen ? <X className="size-3.5" /> : <Layers className="size-3.5" />}
         </button>
+      )}
+
+      {!uiHidden && snap?.planeEdit && (
+        <SurfaceGizmo
+          mode={snap.surfaceMode}
+          onMode={(mode) => e?.setSurfaceMode(mode)}
+          onDrag={(axis, delta) => e?.dragSurface(axis, delta)}
+          onDepth={(delta) => e?.moveSurfaceDepth(delta)}
+          onAlign={() => e?.alignViewToSurface()}
+          onView={() => e?.alignSurfaceToView()}
+          onReset={() => e?.resetSurface()}
+          planeEdit={snap.planeEdit}
+          onPlaneEdit={(value) => e?.setPlaneEdit(value)}
+          offset={controlOffset}
+          onOffset={(offset) => { setControlOffset(offset); saveLayout({ controlOffset: offset }); }}
+        />
+      )}
+
+      {!uiHidden && snap && (
+        <div className="panel absolute bottom-20 left-1/2 z-30 hidden -translate-x-1/2 items-center gap-1.5 px-2 py-1.5 md:flex">
+          <button
+            className={cn("rounded-lg px-2.5 py-1.5 text-[10px] font-semibold uppercase", snap.state === "GUIDE_EDIT" ? "bg-accent text-accent-fg" : "bg-accent-soft text-accent")}
+            onClick={() => {
+              if (snap.state === "GUIDE_EDIT") e?.setPlaneEdit(false);
+              else if (snap.state === "STROKE_DRAW") {
+                e?.alignSurfaceToView();
+                e?.setPlaneEdit(true);
+              }
+              else e?.startNewGuide();
+            }}
+          >
+            {snap.state === "GUIDE_EDIT" ? "Start drawing" : snap.state === "STROKE_DRAW" ? "Edit surface" : "New guide"}
+          </button>
+          {snap.state === "GUIDE_EDIT" && (
+            <button className="rounded-lg border border-border px-2 py-1.5 text-[10px] uppercase text-muted" onClick={() => e?.setDepthMode(snap.depthMode === "guide" ? "screen" : "guide")}>
+              {snap.depthMode === "guide" ? "Guide depth" : "Screen depth"}
+            </button>
+          )}
+          {snap.state === "GUIDE_EDIT" && (
+            <button className="rounded-lg border border-border px-2 py-1.5 text-[10px] font-semibold uppercase text-accent" onClick={() => e?.extrudeGuide(2)} title="Copy this face deeper and connect the corners">
+              Extrude
+            </button>
+          )}
+          <button className="icon-btn size-8" onClick={() => { setTab("color"); setRightOpen(true); }} title="Color and brush">
+            <span className="size-4 rounded-full border border-border" style={{ background: snap.color }} />
+          </button>
+          <button className="icon-btn size-8" onClick={() => { setTab("settings"); setRightOpen(true); }} title="Settings">
+            <Settings className="size-3.5" />
+          </button>
+          <button className="icon-btn size-8" onClick={() => e?.resetView()} title="Reset view">
+            <RotateCcw className="size-3.5" />
+          </button>
+        </div>
       )}
 
       {/* Bottom pages + status */}
@@ -718,6 +1027,13 @@ export function StudioApp({ projectId }: { projectId?: string }) {
               style={{ background: snap?.color }}
             />
           </button>
+          <button
+            className={cn("icon-btn", mobileSheet === "surface" && "on")}
+            onClick={() => setMobileSheet("surface")}
+            title="Surface controls"
+          >
+            <Cuboid className="size-5" />
+          </button>
         </nav>
       )}
 
@@ -738,8 +1054,27 @@ export function StudioApp({ projectId }: { projectId?: string }) {
       {/* Radial FAB */}
       {!uiHidden && (
         <button
-          className="panel absolute bottom-24 right-4 z-30 grid size-12 place-items-center rounded-full md:bottom-20"
+          className="panel absolute bottom-24 right-4 z-30 grid size-12 touch-none place-items-center rounded-full md:bottom-20"
+          style={{ transform: `translate(${quickOffset.x}px, ${quickOffset.y}px)` }}
+          onPointerDown={(event) => {
+            event.currentTarget.setPointerCapture(event.pointerId);
+            quickMoved.current = false;
+            quickDrag.current = { x: event.clientX, y: event.clientY, ox: quickOffset.x, oy: quickOffset.y };
+          }}
+          onPointerMove={(event) => {
+            const start = quickDrag.current;
+            if (!start) return;
+            const dx = event.clientX - start.x;
+            const dy = event.clientY - start.y;
+            if (Math.hypot(dx, dy) > 4) quickMoved.current = true;
+            const next = { x: Math.max(-window.innerWidth + 80, Math.min(window.innerWidth - 80, start.ox + dx)), y: Math.max(-window.innerHeight + 100, Math.min(window.innerHeight - 100, start.oy + dy)) };
+            setQuickOffset(next);
+            saveLayout({ quickOffset: next });
+          }}
+          onPointerUp={() => { quickDrag.current = null; }}
+          onPointerCancel={() => { quickDrag.current = null; }}
           onClick={() => {
+            if (quickMoved.current) return;
             setRadial({
               x: window.innerWidth / 2,
               y: window.innerHeight / 2,
@@ -919,6 +1254,59 @@ export function StudioApp({ projectId }: { projectId?: string }) {
                   {b.name}
                 </button>
               ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {mobileSheet === "surface" && snap && (
+        <div className="absolute inset-x-0 bottom-0 z-40 p-3 md:hidden">
+          <div className="panel max-h-[70vh] overflow-y-auto p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <span className="text-sm font-semibold">3D surface</span>
+              <button onClick={() => setMobileSheet(null)} title="Close surface controls">
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {(["xy", "xz", "yz"] as const).map((pl) => (
+                <button
+                  key={pl}
+                  className={cn(
+                    "rounded-lg border py-2 text-xs uppercase",
+                    snap.surface.plane === pl ? "border-accent bg-accent-soft" : "border-border",
+                  )}
+                  onClick={() => e?.setPlane(pl)}
+                >
+                  {pl}
+                </button>
+              ))}
+            </div>
+            <div className="mt-3 rounded-lg border border-border p-3">
+              <div className="mb-2 flex justify-between text-[10px] font-semibold uppercase tracking-wider text-muted">
+                <span>Rotate surface</span>
+                <span className="font-mono">{Math.round((snap.surface.euler.y * 180) / Math.PI)}° Y</span>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                {(["x", "y", "z"] as const).map((axis) => (
+                  <div key={axis} className="grid grid-cols-2 gap-1">
+                    <button className="h-9 rounded border border-border text-lg" onClick={() => e?.rotateSurface(axis, -Math.PI / 12)}>-</button>
+                    <button className="h-9 rounded border border-border text-lg" onClick={() => e?.rotateSurface(axis, Math.PI / 12)}>+</button>
+                    <span className={cn("col-span-2 text-center text-[10px] font-semibold", axis === "x" ? "text-axis-x" : axis === "y" ? "text-axis-y" : "text-axis-z")}>
+                      {axis.toUpperCase()}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <Button variant="outline" onClick={() => e?.alignViewToSurface()}><Orbit className="size-3" /> Align view</Button>
+              <Button variant="outline" onClick={() => e?.resetSurface()}><RotateCcw className="size-3" /> Reset</Button>
+            </div>
+            <div className="mt-2">
+              <Button variant="outline" className="w-full" onClick={() => e?.extrudeGuide(2)}>
+                <Box className="size-3" /> Extrude face
+              </Button>
             </div>
           </div>
         </div>

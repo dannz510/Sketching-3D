@@ -20,6 +20,9 @@ export function strokeMat(
     opacity,
     depthWrite: opacity > 0.85,
     side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
     emissive: unlit ? color : "#000000",
     emissiveIntensity: unlit ? 0.15 : 0,
   });
@@ -49,7 +52,7 @@ export function buildStrokeMesh(
     Stroke,
     "pts" | "widths" | "color" | "opacity" | "size" | "brush" | "flat"
   >,
-  surfaceUp?: THREE.Vector3,
+  facingDirection?: THREE.Vector3,
 ): THREE.Group | null {
   if (stroke.pts.length < 2) return null;
   const { f, w } = filterPts(stroke.pts, stroke.widths);
@@ -59,7 +62,7 @@ export function buildStrokeMesh(
   const mat = strokeMat(stroke.color, stroke.opacity * def.flow, false);
   const group = new THREE.Group();
   const mesh = flat
-    ? buildRibbon(f, w, stroke.size * def.sizeMul, mat, surfaceUp)
+    ? buildRibbon(f, w, stroke.size * def.sizeMul, mat, facingDirection)
     : buildTube(f, w, stroke.size * def.sizeMul, mat);
   if (!mesh) return null;
   group.add(mesh);
@@ -128,7 +131,7 @@ function buildTube(
     pa.needsUpdate = true;
     geo.computeVertexNormals();
     const m = new THREE.Mesh(geo, mat);
-    m.renderOrder = 3;
+    m.renderOrder = 1;
     m.castShadow = false;
     return m;
   } catch {
@@ -136,91 +139,103 @@ function buildTube(
   }
 }
 
+const ribbonVert = /* glsl */ `
+  attribute float aSide;
+  attribute float aWidth;
+  attribute vec3 aTangent;
+  uniform vec3 uCamPos;
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    vec3 toCam = normalize(uCamPos - position);
+    vec3 side = normalize(cross(aTangent, toCam));
+    if (length(side) < 0.001) side = vec3(1.0, 0.0, 0.0);
+    vec3 pos = position + side * aSide * aWidth;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+  }
+`;
+const ribbonFrag = /* glsl */ `
+  uniform vec3 uColor;
+  uniform float uOpacity;
+  varying vec2 vUv;
+  void main() {
+    float edge = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.82, vUv.y);
+    gl_FragColor = vec4(uColor, uOpacity * max(edge, 0.35));
+  }
+`;
+
+function ribbonMat(color: string, opacity: number) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uCamPos: { value: new THREE.Vector3() },
+      uColor: { value: new THREE.Color(color) },
+      uOpacity: { value: opacity },
+    },
+    vertexShader: ribbonVert,
+    fragmentShader: ribbonFrag,
+    transparent: true,
+    depthWrite: opacity > 0.85,
+    side: THREE.DoubleSide,
+  });
+}
+
 function buildRibbon(
   f: THREE.Vector3[],
   w: number[],
   size: number,
   mat: THREE.Material,
-  surfaceUp?: THREE.Vector3,
+  _facingDirection?: THREE.Vector3,
 ): THREE.Mesh | null {
   const curve = new THREE.CatmullRomCurve3(f);
   const n = f.length;
   const segs = Math.max(n * 3, 12);
-  const baseR = size * 0.011;
-  const up0 = (surfaceUp ?? new THREE.Vector3(0, 1, 0)).clone().normalize();
+  const baseR = size * 0.044;
   const pos: number[] = [];
-  const norms: number[] = [];
+  const sideA: number[] = [];
+  const widthA: number[] = [];
+  const tang: number[] = [];
+  const uv: number[] = [];
   const idx: number[] = [];
+  const std = mat as THREE.MeshStandardMaterial;
+  const color = std.color ? `#${std.color.getHexString()}` : "#1A1814";
+  const opacity = std.opacity ?? 1;
   for (let i = 0; i <= segs; i++) {
     const t = i / segs;
     const vIdx = Math.min(Math.floor(t * (n - 1)), n - 1);
     const sc = Math.max(0.18, w[vIdx] ?? 1);
-    const ww = baseR * 4 * sc;
-    const h = baseR * 0.45;
+    const ww = baseR * sc;
     const pt = curve.getPoint(t);
-    const tang = curve.getTangent(t).normalize();
-    let up = up0.clone();
-    let side = new THREE.Vector3().crossVectors(tang, up).normalize();
-    if (side.lengthSq() < 0.001) {
-      side.set(1, 0, 0);
-      if (Math.abs(up.x) > 0.9) side.set(0, 1, 0);
-      side.crossVectors(side, up).normalize();
-    }
-    pos.push(
-      pt.x + side.x * ww + up.x * h,
-      pt.y + side.y * ww + up.y * h,
-      pt.z + side.z * ww + up.z * h,
-      pt.x - side.x * ww + up.x * h,
-      pt.y - side.y * ww + up.y * h,
-      pt.z - side.z * ww + up.z * h,
-      pt.x + side.x * ww - up.x * h,
-      pt.y + side.y * ww - up.y * h,
-      pt.z + side.z * ww - up.z * h,
-      pt.x - side.x * ww - up.x * h,
-      pt.y - side.y * ww - up.y * h,
-      pt.z - side.z * ww - up.z * h,
-    );
-    const un = up.toArray();
-    const dn = up.clone().negate().toArray();
-    norms.push(...un, ...un, ...dn, ...dn);
+    const tan = curve.getTangent(t).normalize();
+    pos.push(pt.x, pt.y, pt.z, pt.x, pt.y, pt.z);
+    sideA.push(1, -1);
+    widthA.push(ww, ww);
+    tang.push(tan.x, tan.y, tan.z, tan.x, tan.y, tan.z);
+    uv.push(t, 1, t, 0);
   }
   for (let i = 0; i < segs; i++) {
-    const b = i * 4;
-    idx.push(
-      b,
-      b + 4,
-      b + 1,
-      b + 1,
-      b + 4,
-      b + 5,
-      b + 2,
-      b + 3,
-      b + 6,
-      b + 3,
-      b + 7,
-      b + 6,
-      b,
-      b + 2,
-      b + 4,
-      b + 2,
-      b + 6,
-      b + 4,
-      b + 1,
-      b + 5,
-      b + 3,
-      b + 3,
-      b + 5,
-      b + 7,
-    );
+    const b = i * 2;
+    idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3);
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-  geo.setAttribute("normal", new THREE.Float32BufferAttribute(norms, 3));
+  geo.setAttribute("aSide", new THREE.Float32BufferAttribute(sideA, 1));
+  geo.setAttribute("aWidth", new THREE.Float32BufferAttribute(widthA, 1));
+  geo.setAttribute("aTangent", new THREE.Float32BufferAttribute(tang, 3));
+  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
   geo.setIndex(idx);
-  geo.computeVertexNormals();
-  const m = new THREE.Mesh(geo, mat);
-  m.renderOrder = 3;
+  const m = new THREE.Mesh(geo, ribbonMat(color, opacity));
+  m.renderOrder = 1;
+  m.userData.ribbon = true;
   return m;
+}
+
+export function syncRibbonCamera(root: THREE.Object3D, cam: THREE.Camera) {
+  const pos = cam.position;
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    const mat = mesh.material as THREE.ShaderMaterial | undefined;
+    if (mesh.userData.ribbon && mat?.uniforms?.uCamPos) mat.uniforms.uCamPos.value.copy(pos);
+  });
 }
 
 export function disposeObject(obj: THREE.Object3D) {
