@@ -42,6 +42,13 @@ A lightweight, stroke-based 3D sketching web application inspired by Feather 3D.
 
 <br />
 
+### 3D Model Samples
+<div align="center">
+  <img src="./screenshots/built-sample.png" alt="3D Chair model" width="60%" />
+</div>
+
+---
+
 ### Mobile & Touch Interface
 <div align="center">
   <img src="./screenshots/mob-studio.png" alt="Mobile Studio View" width="30%" />
