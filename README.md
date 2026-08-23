@@ -46,7 +46,7 @@ A lightweight, stroke-based 3D sketching web application inspired by Feather 3D.
 <div align="center">
   <img src="./screenshots/mob-studio.png" alt="Mobile Studio View" width="30%" />
   <img src="./screenshots/mob-radial.png" alt="Mobile Radial Menu" width="30%" />
-  <img src="./screenshots/app-builder-preview-mobile.png" alt="Home Page" width="35%" />
+  <img src="./screenshots/app-builder-preview-mobile.png" alt="Home Page" width="30%" />
 </div>
 
 ---
