@@ -1,0 +1,160 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+  --color-bg: #ede8dc;
+  --color-surface: #f7f3ea;
+  --color-elevated: #fffdf8;
+  --color-ink: #1a1814;
+  --color-muted: #7a7368;
+  --color-subtle: #a39b8e;
+  --color-border: #d9d1c3;
+  --color-accent: #2f5d50;
+  --color-accent-fg: #f7f3ea;
+  --color-accent-soft: #dce8e3;
+  --color-danger: #8c2f2a;
+  --color-axis-x: #c45c26;
+  --color-axis-y: #2f7d4a;
+  --color-axis-z: #2c5a8c;
+
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 22px;
+  --radius-2xl: 28px;
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  * {
+    box-sizing: border-box;
+  }
+}
+
+html,
+body,
+#app {
+  min-height: 100%;
+}
+
+body[data-theme="paper"] {
+  --color-bg: #ede8dc;
+  --color-surface: #f7f3ea;
+  --color-elevated: #fffdf8;
+  --color-ink: #1a1814;
+  --color-muted: #7a7368;
+  --color-subtle: #a39b8e;
+  --color-border: #d9d1c3;
+  --color-accent: #2f5d50;
+  --color-accent-fg: #f7f3ea;
+  --color-accent-soft: #dce8e3;
+}
+body[data-theme="dark"] {
+  --color-bg: #161412;
+  --color-surface: #1f1c19;
+  --color-elevated: #2a2622;
+  --color-ink: #f3eee6;
+  --color-muted: #a39b8e;
+  --color-subtle: #7a7368;
+  --color-border: #3a342e;
+  --color-accent: #7eb8a4;
+  --color-accent-fg: #141210;
+  --color-accent-soft: #24332e;
+}
+body[data-theme="light"] {
+  --color-bg: #f4f5f7;
+  --color-surface: #ffffff;
+  --color-elevated: #ffffff;
+  --color-ink: #1c1d24;
+  --color-muted: #6b7080;
+  --color-subtle: #9aa0ae;
+  --color-border: #e2e4ea;
+  --color-accent: #2f5d50;
+  --color-accent-fg: #ffffff;
+  --color-accent-soft: #e6efec;
+}
+body[data-theme="eink"] {
+  --color-bg: #ffffff;
+  --color-surface: #ffffff;
+  --color-elevated: #ffffff;
+  --color-ink: #000000;
+  --color-muted: #333333;
+  --color-subtle: #555555;
+  --color-border: #222222;
+  --color-accent: #000000;
+  --color-accent-fg: #ffffff;
+  --color-accent-soft: #eeeeee;
+}
+
+.panel {
+  background: color-mix(in oklab, var(--color-surface) 92%, transparent);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 8px 28px rgba(26, 24, 20, 0.08), 0 1px 2px rgba(26, 24, 20, 0.04);
+  backdrop-filter: blur(16px);
+}
+body[data-theme="eink"] .panel {
+  backdrop-filter: none;
+  box-shadow: none;
+}
+
+.icon-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-sm);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-muted);
+  background: transparent;
+  border: 1px solid transparent;
+  transition:
+    background 0.15s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.15s,
+    border-color 0.15s,
+    transform 0.1s;
+}
+.icon-btn:hover {
+  background: color-mix(in oklab, var(--color-ink) 6%, transparent);
+  color: var(--color-ink);
+}
+.icon-btn:active {
+  transform: scale(0.96);
+}
+.icon-btn.on {
+  background: var(--color-accent-soft);
+  color: var(--color-accent);
+  border-color: color-mix(in oklab, var(--color-accent) 35%, transparent);
+}
+
+.kbd {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: var(--color-subtle);
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
