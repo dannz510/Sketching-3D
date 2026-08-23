@@ -14,7 +14,7 @@ A lightweight, stroke-based 3D sketching web application inspired by Feather 3D.
 
 <br />
 
-<img src="./public/X-banner.jpg" alt="Sketch3D Banner" width="100%" />
+<img src="./public/x-banner.jpg" alt="Sketch3D Banner" width="100%" />
 
 </div>
 
